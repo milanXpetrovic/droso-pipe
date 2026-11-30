@@ -24,5 +24,6 @@ command = ["python", 'C:\droso-pipe\tools\crop\crop.py']
 command = ["python", 'C:\droso-pipe\tools\flytracker\track.py',
            "--matlab", 'C:\Program Files\MATLAB\R2023b\bin\matlab.exe',
            "--flytracker", 'C:\FlyTracker']
-# Cores are chosen per run: 8 (or all the machine has, if fewer), fewer if the free memory is not enough
-# (2.5 GB per core for 12 flies). Add "--cores", "N" to set a lower maximum.
+# Cores are chosen per run: all physical cores (like FlyTracker's window), fewer if the memory is not enough
+# (2.5 GB per core for 12 flies; RAM + page file on Windows). If MATLAB still runs out of memory, the tool tries
+# again with half the cores and keeps the chunks already tracked. Add "--cores", "N" to set a lower maximum.

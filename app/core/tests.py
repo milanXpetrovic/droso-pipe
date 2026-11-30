@@ -265,6 +265,15 @@ class FlyTrackerCoresTests(SimpleTestCase):
         self.assertEqual(f(14, 2.5, 12, 4.0), 1)             # never less than one
         self.assertEqual((f(3, 0, 12, 4.0), f(3, 2.5, 12, None)), (3, 3))   # check off / psutil missing
 
+    def test_out_of_memory_is_recognised(self):
+        spec = importlib.util.spec_from_file_location("track", REPO / "tools" / "flytracker" / "track.py")
+        track = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(track)
+        oom = "print('Error using track_segment'); print('Out of memory.'); raise SystemExit(1)"
+        self.assertEqual(track.run_matlab([sys.executable, "-c", oom], None), (1, True))
+        self.assertEqual(track.run_matlab([sys.executable, "-c", "raise SystemExit(2)"], None), (2, False))
+        self.assertEqual(track.run_matlab([sys.executable, "-c", "print('FlyTracker finished')"], None), (0, False))
+
 
 class WorkerEndToEnd(Store, LiveServerTestCase):
     """The real worker program, talking HTTP to a live server, running the real crop tool."""

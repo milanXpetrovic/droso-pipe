@@ -27,7 +27,7 @@ PPM_TOLERANCE = 0.05
 GB_PER_CORE = 2.5
 GB_PER_CORE_FLIES = 12
 RESERVE_GB = 3          # MATLAB's own process and whatever else the machine runs
-DEFAULT_MAX_CORES = 8
+OUT_OF_MEMORY = ("out of memory", "lost connection to worker", "parallel pool that parfor was using has shut down")
 
 
 def physical_cores() -> int:
@@ -73,13 +73,24 @@ def cores_to_use(max_cores: int, gb_per_core: float, n_flies, free_gb) -> int:
     return max(1, min(max_cores, int((free_gb - RESERVE_GB) // need)))
 
 
+def run_matlab(cmd, env) -> tuple[int, bool]:
+    """Run MATLAB, passing its output on; returns its exit code and whether it ran out of memory."""
+    out_of_memory = False
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace") as proc:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            out_of_memory = out_of_memory or any(m in line.lower() for m in OUT_OF_MEMORY)
+    return proc.returncode, out_of_memory
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--matlab", default="matlab")
     ap.add_argument("--flytracker", required=True, help="folder with FlyTracker's modpath.m")
-    ap.add_argument("--cores", type=int, default=max(1, min(DEFAULT_MAX_CORES, physical_cores())),
-                    help=f"at most this many CPU cores (default: {DEFAULT_MAX_CORES}, or fewer if the machine has "
-                         "fewer); fewer if the free memory is not enough")
+    ap.add_argument("--cores", type=int, default=physical_cores(),
+                    help="at most this many CPU cores (default: all physical cores, like FlyTracker's own window); "
+                         "fewer if the memory is not enough")
     ap.add_argument("--gb-per-core", type=float, default=GB_PER_CORE,
                     help=f"memory one FlyTracker worker needs for {GB_PER_CORE_FLIES} flies (0: do not check memory)")
     ap.add_argument("--inputs", required=True)
@@ -103,22 +114,34 @@ def main():
         shutil.copyfile(video["path"], local_video)
         local_calib = work / "template-calibration.mat"
         shutil.copyfile(template["path"], local_calib)
+        tmp = work / "tmp"                                    # anything MATLAB puts in its tempdir
+        tmp.mkdir()
+        env = {**os.environ, "TMP": str(tmp), "TEMP": str(tmp), "TMPDIR": str(tmp)}
+        here = str(Path(__file__).parent).replace("'", "''")
+        job_file = work / "job.json"
         free = available_gb()
         cores = cores_to_use(args.cores, args.gb_per_core, params.get("n_flies"), free)
         print(f"using {cores} of at most {args.cores} cores"
               + (f" ({free:.1f} GB memory available)" if free is not None else ""), flush=True)
-        # Intermediates next to the result (in work), not in MATLAB's tempdir.
-        options = {**params["options"], "num_cores": cores, "do_use_scratch_folder_for_intermediates": False}
-        job = {"flytracker_dir": args.flytracker, "video": str(local_video), "calibration": str(local_calib),
-               "out_dir": str(work / "result"), "options": options}
-        job_file = work / "job.json"
-        job_file.write_text(json.dumps(job, indent=2))
-        here = str(Path(__file__).parent).replace("'", "''")
-        cmd = [args.matlab, "-batch", f"addpath('{here}'); run_tracker('{job_file.as_posix()}')"]
-        print("running:", " ".join(cmd), flush=True)
-        tmp = work / "tmp"                                    # and anything else MATLAB puts in its tempdir
-        tmp.mkdir()
-        subprocess.run(cmd, check=True, env={**os.environ, "TMP": str(tmp), "TEMP": str(tmp), "TMPDIR": str(tmp)})
+        while True:
+            # Intermediates next to the result (in work), not in MATLAB's tempdir, and kept when MATLAB fails:
+            # FlyTracker skips chunks whose file exists, so a second try with fewer cores goes on where it stopped.
+            # Chunks are cut by frame count (granularity), never by cores, so they match between tries.
+            options = {**params["options"], "num_cores": cores, "do_use_scratch_folder_for_intermediates": False,
+                       "do_delete_intermediate_results": False}
+            job_file.write_text(json.dumps({"flytracker_dir": args.flytracker, "video": str(local_video),
+                                            "calibration": str(local_calib), "out_dir": str(work / "result"),
+                                            "options": options}, indent=2))
+            cmd = [args.matlab, "-batch", f"addpath('{here}'); run_tracker('{job_file.as_posix()}')"]
+            print("running:", " ".join(cmd), flush=True)
+            code, out_of_memory = run_matlab(cmd, env)
+            if code == 0:
+                break
+            if not out_of_memory or cores == 1:
+                sys.exit(f"MATLAB exited with {code}")
+            cores = max(1, cores // 2)
+            print(f"MATLAB ran out of memory: trying again with {cores} cores, keeping the chunks already tracked",
+                  flush=True)
 
         result = work / "result"
         track, feat = result / f"{name}-track.mat", result / f"{name}-feat.mat"
