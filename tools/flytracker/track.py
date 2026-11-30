@@ -27,6 +27,7 @@ PPM_TOLERANCE = 0.05
 GB_PER_CORE = 2.5
 GB_PER_CORE_FLIES = 12
 RESERVE_GB = 3          # MATLAB's own process and whatever else the machine runs
+DEFAULT_MAX_CORES = 8
 
 
 def physical_cores() -> int:
@@ -61,9 +62,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--matlab", default="matlab")
     ap.add_argument("--flytracker", required=True, help="folder with FlyTracker's modpath.m")
-    ap.add_argument("--cores", type=int, default=max(1, physical_cores() - 2),
-                    help="at most this many CPU cores (default: physical cores minus two); "
-                         "fewer if the free memory is not enough")
+    ap.add_argument("--cores", type=int, default=max(1, min(DEFAULT_MAX_CORES, physical_cores())),
+                    help=f"at most this many CPU cores (default: {DEFAULT_MAX_CORES}, or fewer if the machine has "
+                         "fewer); fewer if the free memory is not enough")
     ap.add_argument("--gb-per-core", type=float, default=GB_PER_CORE,
                     help=f"memory one FlyTracker worker needs for {GB_PER_CORE_FLIES} flies (0: do not check memory)")
     ap.add_argument("--inputs", required=True)
@@ -78,7 +79,9 @@ def main():
     video = next(i for i in inputs if i["type"] == "crop_video/1")
     template = next(i for i in inputs if i["type"] == "flytracker_calibration/1")
     name = Path(video["rel_path"]).stem                       # A01
-    work = Path(tempfile.mkdtemp(prefix="flytracker-"))
+    # Work next to --out, in the worker's own run folder: FlyTracker's intermediate files (~20 GB for a 60 min
+    # arena) then never pile up in the system temp folder, even when MATLAB is killed (the worker deletes it).
+    work = Path(tempfile.mkdtemp(prefix="flytracker-", dir=out.parent))
     try:
         # FlyTracker names its outputs after the video file, so give it a local copy named A01.<ext>
         local_video = work / f"{name}{Path(video['path']).suffix}"
@@ -89,7 +92,8 @@ def main():
         cores = cores_to_use(args.cores, args.gb_per_core, params.get("n_flies"), free)
         print(f"using {cores} of at most {args.cores} cores"
               + (f" ({free:.1f} GB memory free)" if free is not None else ""), flush=True)
-        options = {**params["options"], "num_cores": cores}
+        # Intermediates next to the result (in work), not in MATLAB's tempdir.
+        options = {**params["options"], "num_cores": cores, "do_use_scratch_folder_for_intermediates": False}
         job = {"flytracker_dir": args.flytracker, "video": str(local_video), "calibration": str(local_calib),
                "out_dir": str(work / "result"), "options": options}
         job_file = work / "job.json"
@@ -97,7 +101,9 @@ def main():
         here = str(Path(__file__).parent).replace("'", "''")
         cmd = [args.matlab, "-batch", f"addpath('{here}'); run_tracker('{job_file.as_posix()}')"]
         print("running:", " ".join(cmd), flush=True)
-        subprocess.run(cmd, check=True)
+        tmp = work / "tmp"                                    # and anything else MATLAB puts in its tempdir
+        tmp.mkdir()
+        subprocess.run(cmd, check=True, env={**os.environ, "TMP": str(tmp), "TEMP": str(tmp), "TMPDIR": str(tmp)})
 
         result = work / "result"
         track, feat = result / f"{name}-track.mat", result / f"{name}-feat.mat"
