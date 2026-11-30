@@ -23,8 +23,10 @@ from convert import calibration_info, to_table, write_parquet  # noqa: E402
 
 PPM_TOLERANCE = 0.05
 # Each parallel MATLAB worker holds one chunk (options.granularity frames, set by the server) in memory.
-# Measured on Rig 1: 2000-frame chunks of a 12-fly arena peak at 2.2 GB per worker. More flies, more memory.
-GB_PER_CORE = 2.5
+# Measured on Rig 1: 2000-frame chunks of a 12-fly arena peak at 2.2 GB per worker in the first round, but when a
+# worker moves on to its next chunk it needs more: 16 workers on 45 GB ran Windows out of memory at the start of the
+# second round (2026-11-30). More flies, more memory.
+GB_PER_CORE = 4
 GB_PER_CORE_FLIES = 12
 RESERVE_GB = 3          # MATLAB's own process and whatever else the machine runs
 OUT_OF_MEMORY = ("out of memory", "lost connection to worker", "parallel pool that parfor was using has shut down")
