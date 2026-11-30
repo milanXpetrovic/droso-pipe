@@ -43,9 +43,24 @@ def physical_cores() -> int:
 
 
 def available_gb():
+    """Memory new processes can still get. On Windows that is the commit headroom (RAM + page file not yet promised
+    to programs): running out of it is MATLAB's "Out of memory", while idle memory of browsers and editors is simply
+    paged out. Elsewhere: free RAM plus free swap."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                       [(n, ctypes.c_ulonglong) for n in ("total_phys", "avail_phys", "total_commit", "avail_commit",
+                                                          "total_virtual", "avail_virtual", "avail_ext_virtual")]
+        st = MemoryStatus()
+        st.dwLength = ctypes.sizeof(MemoryStatus)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return st.avail_commit / 1e9
+        return None
     try:
         import psutil
-        return psutil.virtual_memory().available / 1e9
+        return (psutil.virtual_memory().available + psutil.swap_memory().free) / 1e9
     except ImportError:
         return None
 
@@ -91,7 +106,7 @@ def main():
         free = available_gb()
         cores = cores_to_use(args.cores, args.gb_per_core, params.get("n_flies"), free)
         print(f"using {cores} of at most {args.cores} cores"
-              + (f" ({free:.1f} GB memory free)" if free is not None else ""), flush=True)
+              + (f" ({free:.1f} GB memory available)" if free is not None else ""), flush=True)
         # Intermediates next to the result (in work), not in MATLAB's tempdir.
         options = {**params["options"], "num_cores": cores, "do_use_scratch_folder_for_intermediates": False}
         job = {"flytracker_dir": args.flytracker, "video": str(local_video), "calibration": str(local_calib),
