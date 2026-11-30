@@ -79,7 +79,7 @@
         <td class="mono">{{ a.code }}</td>
         <td><span class="chip {{ a.state }}">{{ a.label }}</span>{% if a.worker and a.state == 'tracking' %} <span class="help">on {{ a.worker }}</span>{% endif %}</td>
         <td>{% if a.quality %}{{ a.quality.flies_found }}{% if a.quality.flies_expected %} of {{ a.quality.flies_expected }}{% endif %}{% else %}—{% endif %}</td>
-        <td>{% if a.quality.flags_per_min is not None %}{{ a.quality.flags_per_min|floatformat:0 }} per min{% else %}—{% endif %}</td>
+        <td>{% if a.quality.n_flags is not None %}{{ a.quality.n_flags }}{% else %}—{% endif %}</td>
         <td>{% if a.quality %}{{ a.quality.lost_fraction|pct }}{% else %}—{% endif %}</td>
         <td>{% if a.review %}{{ a.review.decided_by|default:"—" }} · {{ a.review.decided_at|date:"d.m. H:i" }}{% if a.review.note %}<div class="help">{{ a.review.note }}</div>{% endif %}{% else %}—{% endif %}</td>
         <td style="text-align:right">{% if a.trajectories %}<a href="{% url 'web:review_item' a.trajectories.pk %}" style="font-weight:600">{% if a.review %}Change{% else %}Review{% endif %}</a>{% endif %}</td>

@@ -47,8 +47,11 @@ class QualityTests(TestCase):
         q = compute(fly_frame(jumps=4), fps=10, expected_flies=5, flags_per_min=19.0, ppm=11.0, expected_ppm=10.0)
         self.assertEqual(q["verdict"], "check")
         text = " ".join(q["reasons"])
-        for words in ("4 flies tracked, 5 entered", "identity swaps (19 per minute)", "impossible jumps", "larger"):
+        for words in ("4 flies tracked, 5 entered", "identity swaps (19)", "impossible jumps", "larger"):
             self.assertIn(words, text)
+        self.assertEqual(q["n_flags"], 19)                    # the total, from the rate when not given
+        q = compute(fly_frame(), fps=10, flags_per_min=19.0, n_flags=20)
+        self.assertEqual(q["n_flags"], 20)                    # the tracker's own count wins
 
     def test_lost_flies_are_bad(self):
         q = compute(fly_frame(lost=0.3), fps=10, expected_flies=4)

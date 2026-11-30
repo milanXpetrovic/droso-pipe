@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core.models import Asset, Review, Run, TrackerTemplate, Worker
-from core.quality import ensure_quality
+from core.quality import CHECK_FLAGS_PER_MIN, ensure_quality
 from core.storage import resolve
 from domain.models import Arena, Camera, Condition, Experiment, Genotype, Recording
 from intake.models import IncomingVideo
@@ -224,9 +224,9 @@ def checks(q: dict, asset) -> list:
                         "Differs from the layout's arena size." if ratio else ""})
     out.append({"name": "Lost positions", "value": f"{100 * q['lost_fraction']:.1f} %",
                 "ok": q["lost_fraction"] <= 0.02, "note": "How often a fly could not be found."})
-    fpm = q.get("flags_per_min")
-    out.append({"name": "Possible identity swaps", "value": f"{fpm:.0f} per min" if fpm is not None else "—",
-                "ok": fpm is None or fpm <= 10, "note": "Moments where the tracker was unsure which fly is which."})
+    fpm, n = q.get("flags_per_min"), q.get("n_flags")
+    out.append({"name": "Possible identity swaps", "value": str(n) if n is not None else "—",
+                "ok": fpm is None or fpm <= CHECK_FLAGS_PER_MIN, "note": "Moments where the tracker was unsure which fly is which."})
     out.append({"name": "Impossible jumps", "value": str(q["jumps"]), "ok": q["jumps_per_fly_min"] <= 0.5,
                 "note": "Flies moving faster than 50 mm/s, usually at a swap."})
     return out
