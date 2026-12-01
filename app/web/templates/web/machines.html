@@ -17,7 +17,8 @@
 
 {% if problems %}
 <section class="card problems" aria-label="Problems">
-  <h2>Needs you · {{ problems|length }}</h2>
+  <div class="head" style="margin-bottom:6px"><h2 style="margin:0">Needs you · {{ problems|length }}</h2><span class="spacer"></span>
+    {% if perms.core.change_run and problems|length > 1 %}<form method="post" action="{% url 'web:run_retry_all' %}">{% csrf_token %}<button class="btn small" type="submit">Try all again</button></form>{% endif %}</div>
   {% for r in problems %}
   <div class="problem">
     <div style="flex:1 1 420px">

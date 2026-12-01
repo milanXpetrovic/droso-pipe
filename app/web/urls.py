@@ -16,5 +16,6 @@ urlpatterns = [
     path("conditions/new/", views.condition_new, name="condition_new"),
     path("machines/", views.machines, name="machines"),
     path("machines/runs/<int:pk>/retry/", views.run_retry, name="run_retry"),
+    path("machines/runs/retry-all/", views.run_retry_all, name="run_retry_all"),
     path("settings/", views.settings_page, name="settings"),
 ]

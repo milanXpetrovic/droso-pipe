@@ -267,7 +267,7 @@ class MachinesTests(PagesBase):
         self.assertContains(page, "Paused")
         self.assertContains(page, "recording software running")
 
-        crop = Run.objects.create(tool=Tool.objects.get_or_create(code="crop", version="1.1.0")[0], recording=self.rec,
+        crop = Run.objects.create(tool=Tool.objects.get_or_create(code="crop", version="1.1.1")[0], recording=self.rec,
                                   status=Run.Status.FAILED, attempts=3, error="PermissionError: access denied")
         crop.inputs.add(self.raw)
         page = self.client.get(reverse("web:machines"))
@@ -281,9 +281,19 @@ class MachinesTests(PagesBase):
         crop.refresh_from_db()
         self.assertEqual((crop.status, crop.attempts, crop.error), ("pending", 0, ""))
 
-        self.client.post("/api/runs/claim", json.dumps({"tools": ["crop@1.1.0"]}), content_type="application/json",
+        self.client.post("/api/runs/claim", json.dumps({"tools": ["crop@1.1.1"]}), content_type="application/json",
                          HTTP_AUTHORIZATION=f"Bearer {self.token}")
         self.assertEqual(Worker.objects.get().state, "")                # asking for work again: no longer paused
+
+    def test_retry_all(self):
+        tool = Tool.objects.get_or_create(code="crop", version="1.1.1")[0]
+        for _ in range(2):
+            Run.objects.create(tool=tool, recording=self.rec, status=Run.Status.FAILED, attempts=3, error="OSError: x")
+        self.assertEqual(self.client.post(reverse("web:run_retry_all")).status_code, 403)
+        self.client.force_login(User.objects.create_superuser("milan", "", "x"))
+        self.assertContains(self.client.get(reverse("web:machines")), "Try all again")
+        self.client.post(reverse("web:run_retry_all"))
+        self.assertEqual(Run.objects.filter(status=Run.Status.PENDING).count(), 2)
 
 
 class SettingsTests(PagesBase):

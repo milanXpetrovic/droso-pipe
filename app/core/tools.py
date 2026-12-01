@@ -9,7 +9,11 @@ from domain.models import Arena
 from .formats import video_fps
 from .models import Tool
 
-CROP = {"code": "crop", "version": "1.1.0",
+# 1.1.1: thin bright lines at the cell edges no longer hide the arena (1.1.0 then cut the whole cell). A 1.1.0 crop
+# where every arena was found is exactly what 1.1.1 cuts, so only recordings with a cut-out cell are cropped again.
+CROP_SAME_RESULT_AS = ["1.1.0"]
+CROP_FALLBACK_WARNING = "Arena not found in its grid cell"
+CROP = {"code": "crop", "version": "1.1.1",
         "description": "Cut every valid arena out of the raw video: the bright arena found in its grid cell plus a "
                        "margin (the whole cell if none is found), within its window.",
         "spec": {"inputs": {"video": "raw_video/1"}, "outputs": {"A<nn>": "crop_video/1"},
@@ -21,6 +25,11 @@ FLYTRACKER = {"code": "flytracker", "version": "1.0.0",
               "spec": {"inputs": {"video": "crop_video/1", "template": "flytracker_calibration/1"},
                        "outputs": {"A<nn>-trajectories": "trajectories/1", "A<nn>-track": "flytracker_track/1",
                                    "A<nn>-feat": "flytracker_feat/1"}}}
+
+ARCHIVE = {"code": "archive", "version": "1.0.0",
+           "description": "Copy a cropped raw video to the archive on infocov and check it against its sha256; "
+                          "the NAS then removes its own copy.",
+           "spec": {"inputs": {"video": "raw_video/1"}, "outputs": {}}}
 
 ENCODER = {"codec": "libx264", "crf": 18, "preset": "fast", "pix_fmt": "yuv420p"}
 FLYTRACKER_CHUNK_FRAMES = 2000     # frames per FlyTracker chunk (one parallel MATLAB worker each)

@@ -152,10 +152,18 @@ class Asset(models.Model):
     produced_by = models.ForeignKey(Run, on_delete=models.PROTECT, related_name="outputs")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OK)
     created_at = models.DateTimeField(default=timezone.now)
+    # A raw video moved to the archive (infocov /srv) to free the NAS: the copy there was checked against sha256,
+    # then the NAS copy was removed. rel_path stays the same and is also its path inside the archive.
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_on = models.CharField(max_length=300, blank=True, help_text="Machine and folder of the archived copy.")
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["type", "recording"])]
+
+    @property
+    def on_nas(self) -> bool:
+        return self.archived_at is None
 
     def __str__(self):
         return f"{self.type}: {self.rel_path}"

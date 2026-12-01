@@ -203,8 +203,15 @@ def frame(request, pk):
     t = round(min(max(t, 0.0), max(duration - 0.5, 0.0)), 1)
     thumb = request.GET.get("size") == "thumb"                 # small, for lists of recordings
     cache = Path(settings.MEDIA_ROOT) / "previews" / str(video.pk) / ("thumb" if thumb else "")
-    path = frame_jpeg(video_path(video.current_rel_path()), round(video.file_time(t), 2), cache,
-                      width=240 if thumb else 1600)
+    source = video_path(video.current_rel_path())
+    if source.exists():
+        path = frame_jpeg(source, round(video.file_time(t), 2), cache, width=240 if thumb else 1600)
+    else:                       # raw video moved to the archive: the nearest frame already shown before
+        saved = [p for p in cache.glob("*.jpg") if ".part" not in p.name] if cache.is_dir() else []
+        if not saved:
+            raise Http404("The video is in the archive; no saved frame.")
+        want = video.file_time(t)
+        path = min(saved, key=lambda p: abs(float(p.stem) - want))
     response = FileResponse(open(path, "rb"), content_type="image/jpeg")
     response["Cache-Control"] = "private, max-age=86400"
     return response

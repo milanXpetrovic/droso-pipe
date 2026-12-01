@@ -73,6 +73,19 @@ class FormatTests(TestCase):
         self.assertEqual(crop.find_arena(bg, (0, 0, 200, 150)), (91, 11, 119, 119))
         self.assertIsNone(crop.find_arena(np.full((300, 400), 15.0), (0, 0, 200, 150)))
 
+    def test_thin_bright_line_at_the_cell_edge_does_not_hide_the_arena(self):
+        """crop 1.1.0 cut the whole cell here: the line, the full cell height, outweighed the arena."""
+        import importlib.util
+        import numpy as np
+        spec = importlib.util.spec_from_file_location("crop_tool", REPO / "tools" / "crop" / "crop.py")
+        crop = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(crop)
+        yy, xx = np.mgrid[0:300, 0:400]
+        bg = np.where(np.hypot(xx - 70, yy - 70) < 50, 220.0, 15.0)            # arena in cell (0, 0, 200, 150)
+        bg[:, 192:194] = 240.0                                                   # plate edge, top to bottom
+        bg[2:4, :] = 240.0                                                       # and one along the top
+        self.assertEqual(crop.find_arena(bg, (0, 0, 200, 150)), (21, 21, 99, 99))
+
 
 class AssetImmutabilityTests(TestCase):
     fixtures = ["catalogs", "lab"]
@@ -147,7 +160,7 @@ class Store:
         self.raw = Asset.objects.create(type=asset_type(RAW_VIDEO), rel_path=rel, sha256=sha256_of(path),
                                         size_bytes=path.stat().st_size, meta=meta, recording=self.rec,
                                         produced_by=ingest_run)
-        self.worker = Worker(name="rig1-win", tools=["crop@1.1.0"])
+        self.worker = Worker(name="rig1-win", tools=["crop@1.1.1"])
         self.token = self.worker.new_token()
         self.worker.save()
 
@@ -163,7 +176,7 @@ class Store:
 class ApiTests(Store, TestCase):
     def test_token_required(self):
         self.assertEqual(self.client.post("/api/runs/claim", "{}", content_type="application/json").status_code, 401)
-        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.0"]}, token="wrong").status_code, 401)
+        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.1"]}, token="wrong").status_code, 401)
 
     def test_plan_and_claim_crop(self):
         self.assertEqual((plan_runs(), plan_runs()), (1, 0))                  # idempotent
@@ -173,7 +186,7 @@ class ApiTests(Store, TestCase):
         a2 = self.rec.arenas.get(index=2)
         a2.window_start_s, a2.window_end_s = 1.0, 4.0
         a2.save()
-        spec = self.api("runs/claim", {"tools": ["crop@1.1.0"]}).json()
+        spec = self.api("runs/claim", {"tools": ["crop@1.1.1"]}).json()
         self.assertEqual((spec["tool"], spec["recording"], spec["inputs"][0]["rel_path"]),
                          ("crop", self.rec.code, self.raw.rel_path))
         arenas = {a["index"]: a for a in spec["params"]["arenas"]}
@@ -182,32 +195,32 @@ class ApiTests(Store, TestCase):
         self.assertEqual(arenas[4]["cell_px"], [320, 240, 320, 240])
         self.assertEqual((spec["params"]["margin"], spec["params"]["duration_s"]), (0.05, 6.0))
         self.assertEqual(arenas[2]["window_s"], [1.0, 4.0])
-        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.0"]}).status_code, 204)   # nothing left
+        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.1"]}).status_code, 204)   # nothing left
 
     def test_worker_only_gets_tools_it_is_allowed(self):
         plan_runs()
         self.worker.tools = []
         self.worker.save()
-        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.0"]}).status_code, 204)
+        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.1"]}).status_code, 204)
 
     def test_fail_retries_then_gives_up(self):
         plan_runs()
         for attempt in range(1, 4):
-            spec = self.api("runs/claim", {"tools": ["crop@1.1.0"]}).json()
+            spec = self.api("runs/claim", {"tools": ["crop@1.1.1"]}).json()
             status = self.api(f"runs/{spec['run']}/fail", {"error": "boom"}).json()["status"]
         self.assertEqual(status, "failed")
         self.assertEqual(Run.objects.get(tool__code="crop").attempts, 3)
 
     def test_silent_worker_is_requeued(self):
         plan_runs()
-        spec = self.api("runs/claim", {"tools": ["crop@1.1.0"]}).json()
+        spec = self.api("runs/claim", {"tools": ["crop@1.1.1"]}).json()
         Run.objects.filter(pk=spec["run"]).update(heartbeat_at=timezone.now() - dt.timedelta(minutes=30))
         self.assertEqual(requeue_stale(), 1)
         self.assertEqual(Run.objects.get(pk=spec["run"]).status, Run.Status.PENDING)
 
     def test_commit_rejects_tampered_files(self):
         plan_runs()
-        spec = self.api("runs/claim", {"tools": ["crop@1.1.0"]}).json()
+        spec = self.api("runs/claim", {"tools": ["crop@1.1.1"]}).json()
         staging = self.root / spec["staging"]
         staging.mkdir()
         (staging / "A01.mp4").write_bytes(b"not what was reported")
@@ -290,7 +303,7 @@ class WorkerEndToEnd(Store, LiveServerTestCase):
         w = load_worker()
         scratch = Path(self.tmp.name) / "scratch"
         cfg = {"name": "rig1-win", "server": self.live_server_url, "token": self.token, "scratch": str(scratch),
-               "tools": {"crop@1.1.0": {"command": [sys.executable, str(REPO / "tools" / "crop" / "crop.py")]}},
+               "tools": {"crop@1.1.1": {"command": [sys.executable, str(REPO / "tools" / "crop" / "crop.py")]}},
                "storage": {"mode": "path", "root": str(self.root)}}
         self.assertTrue(w.work_once(cfg, w.Api(cfg["server"], cfg["token"]), w.Storage(cfg["storage"])))
         run = Run.objects.get(tool__code="crop")
@@ -573,3 +586,161 @@ class TrackingEndToEnd(Store, LiveServerTestCase):
         traj = Asset.objects.get(type__code="trajectories")
         self.assertEqual(traj.meta["calibration"]["ppm"], 10.0)
         self.assertFalse(Asset.objects.filter(type__code="flytracker_calibration", produced_by=run).exists())
+
+
+# --- Archive: raw videos moved off the NAS once cropped ------------------------------------------
+
+from .commit import remove_nas_copies
+from .rules import plan_archive
+from .tools import CROP, tool
+
+
+class ArchiveTests(Store, TestCase):
+    def setUp(self):
+        super().setUp()
+        crop = Run.objects.create(tool=tool(CROP), status=Run.Status.DONE, recording=self.rec)
+        crop.inputs.add(self.raw)
+        self.archive = self.root / "archive"            # stands in for infocov:/srv/milky/droso-archive
+
+    def allow_archive(self):
+        self.worker.tools = ["crop@1.1.1", "archive@1.0.0"]
+        self.worker.save()
+
+    def run_tool(self, spec) -> dict:
+        work = self.root / "work"
+        (work / "out").mkdir(parents=True, exist_ok=True)
+        inputs = [{**i, "path": str(self.root / i["rel_path"])} for i in spec["inputs"]]
+        (work / "inputs.json").write_text(json.dumps(inputs))
+        (work / "params.json").write_text("{}")
+        p = subprocess.run([sys.executable, str(REPO / "tools" / "archive" / "archive.py"),
+                            "--inputs", str(work / "inputs.json"), "--params", str(work / "params.json"),
+                            "--out", str(work / "out"), "--dest", str(self.archive), "--keep-free-gb", "0"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return json.loads((work / "out" / "outputs.json").read_text())
+
+    def test_nothing_planned_until_a_machine_may_archive(self):
+        self.assertEqual(plan_archive(), 0)
+        self.allow_archive()
+        self.assertEqual((plan_archive(), plan_archive()), (1, 0))
+
+    def test_not_planned_while_a_crop_waits(self):
+        self.allow_archive()
+        again = Run.objects.create(tool=tool(CROP), recording=self.rec)
+        again.inputs.add(self.raw)
+        self.assertEqual(plan_archive(), 0)
+
+    def test_archive_then_crop_again_only_on_the_archive_machine(self):
+        self.allow_archive()
+        plan_runs()
+        nas_copy = self.root / self.raw.rel_path
+        spec = self.api("runs/claim", {"tools": ["archive@1.0.0"]}).json()
+        result = self.run_tool(spec)
+        self.assertEqual(sha256_of(self.archive / self.raw.rel_path), self.raw.sha256)
+        self.api(f"runs/{spec['run']}/complete", {"files": [], **result})
+        commit_pending()
+        self.assertTrue(nas_copy.exists())                                  # removed only by the next step
+        self.assertEqual(remove_nas_copies(), 1)
+        self.assertFalse(nas_copy.exists())
+        self.raw.refresh_from_db()
+        self.assertIsNotNone(self.raw.archived_at)
+        self.assertIn(str(self.archive), self.raw.archived_on)
+        self.assertEqual(Run.objects.get(pk=spec["run"]).status, Run.Status.DONE)
+
+        crop = Run.objects.create(tool=tool(CROP), recording=self.rec)      # e.g. arenas changed: cut again
+        crop.inputs.add(self.raw)
+        self.assertEqual(self.api("runs/claim", {"tools": ["crop@1.1.1"]}).status_code, 204)
+        spec = self.api("runs/claim", {"tools": ["crop@1.1.1"], "archive": True}).json()
+        self.assertTrue(spec["inputs"][0]["archived"])
+
+    def test_wrong_checksum_keeps_the_nas_copy(self):
+        self.allow_archive()
+        plan_runs()
+        spec = self.api("runs/claim", {"tools": ["archive@1.0.0"]}).json()
+        bad = {"archived": self.raw.rel_path, "sha256": "0" * 64, "size_bytes": self.raw.size_bytes, "where": "x"}
+        self.api(f"runs/{spec['run']}/complete", {"files": [], "outputs": [bad]})
+        commit_pending()
+        remove_nas_copies()
+        self.raw.refresh_from_db()
+        self.assertIsNone(self.raw.archived_at)
+        self.assertTrue((self.root / self.raw.rel_path).exists())
+        self.assertEqual(Run.objects.get(pk=spec["run"]).status, Run.Status.FAILED)
+
+    def test_tool_never_overwrites_a_different_file(self):
+        self.allow_archive()
+        plan_runs()
+        spec = self.api("runs/claim", {"tools": ["archive@1.0.0"]}).json()
+        other = self.archive / self.raw.rel_path
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"something else")
+        work = self.root / "work"
+        (work / "out").mkdir(parents=True)
+        (work / "inputs.json").write_text(json.dumps([{**spec["inputs"][0], "path": str(self.root / self.raw.rel_path)}]))
+        p = subprocess.run([sys.executable, str(REPO / "tools" / "archive" / "archive.py"), "--inputs",
+                            str(work / "inputs.json"), "--params", "x", "--out", str(work / "out"),
+                            "--dest", str(self.archive)], capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(other.read_bytes(), b"something else")
+
+    def test_worker_reads_archived_input_from_its_archive(self):
+        w = load_worker()
+        self.archive.mkdir()
+        (self.archive / "a.mp4").write_bytes(b"x")
+        s = w.Storage({"mode": "rclone", "remote": "nas:videos", "archive": str(self.archive)})
+        self.assertEqual(s.input_path("a.mp4", self.root, archived=True), self.archive / "a.mp4")
+        with self.assertRaises(RuntimeError):
+            w.Storage({"mode": "rclone", "remote": "nas:videos"}).input_path("a.mp4", self.root, archived=True)
+
+
+class WorkerShareCheckTests(SimpleTestCase):
+    def test_unreachable_share_pauses_instead_of_failing_runs(self):
+        w = load_worker()
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(w.Storage({"mode": "path", "root": d}).problem(), "")
+            self.assertIn("cannot open", w.Storage({"mode": "path", "root": str(Path(d) / "gone")}).problem())
+        self.assertEqual(w.Storage({"mode": "rclone", "remote": "nas:videos"}).problem(), "")
+
+
+# --- A new crop version: only recordings the old one cut badly are cropped again -----------------
+
+from .commit import supersede_crops
+from .rules import latest_crop_runs
+from .formats import TRAJECTORIES
+
+
+class RecropTests(Store, TestCase):
+    def crop_run(self, version, warnings=(), status=Run.Status.DONE):
+        run = Run.objects.create(tool=Tool.objects.get_or_create(code="crop", version=version)[0], status=status,
+                                 recording=self.rec)
+        run.inputs.add(self.raw)
+        Asset.objects.create(type=asset_type(CROP_VIDEO), rel_path=f"derived/x/run{run.pk}/A01.mp4", sha256="0" * 64,
+                             size_bytes=1, recording=self.rec, arena=self.rec.arenas.get(index=1), produced_by=run,
+                             warnings=list(warnings))
+        return run
+
+    def test_good_old_crop_is_kept(self):
+        self.crop_run("1.1.0")
+        self.assertEqual(plan_runs(), 0)
+
+    def test_crop_with_a_cut_out_cell_is_made_again(self):
+        self.crop_run("1.1.0", ["Arena not found in its grid cell: the whole cell was cut."])
+        plan_runs()
+        self.assertTrue(Run.objects.filter(tool__version="1.1.1", status=Run.Status.PENDING).exists())
+
+    def test_new_crop_makes_old_results_stale(self):
+        old = self.crop_run("1.1.0", ["Arena not found in its grid cell: the whole cell was cut."])
+        old_crop = old.outputs.get()
+        track = Run.objects.create(tool=Tool.objects.get_or_create(code="flytracker", version="1.0.0")[0],
+                                   status=Run.Status.DONE, recording=self.rec)
+        track.inputs.add(old_crop)
+        traj = Asset.objects.create(type=asset_type(TRAJECTORIES), rel_path="derived/x/A01.parquet", sha256="0" * 64,
+                                    size_bytes=1, recording=self.rec, produced_by=track)
+        waiting = Run.objects.create(tool=track.tool, recording=self.rec)
+        waiting.inputs.add(old_crop)
+        new = self.crop_run("1.1.1")
+        self.assertEqual(latest_crop_runs(), [new.pk])
+        self.assertEqual(supersede_crops(new), 2)
+        self.assertEqual({a.status for a in Asset.objects.filter(pk__in=[old_crop.pk, traj.pk])}, {"stale"})
+        self.assertEqual(new.outputs.get().status, "ok")
+        waiting.refresh_from_db()
+        self.assertEqual(waiting.status, Run.Status.CANCELLED)

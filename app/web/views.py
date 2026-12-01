@@ -111,7 +111,7 @@ def frame_url(rec):
 # --- One recording -----------------------------------------------------------------------------
 
 RUN_WORDS = {"ingest": "Copy and check", "crop": "Cut out arenas", "flytracker": "Tracking (FlyTracker)",
-             "upload": "Upload"}
+             "upload": "Upload", "archive": "Move raw video to the archive"}
 
 
 @operator_view
@@ -396,14 +396,9 @@ def machines(request):
                         "tools": ", ".join(RUN_WORDS.get(t.split("@")[0], t) for t in w.tools) or "—",
                         "week": " · ".join(f"{x['n']} × {RUN_WORDS.get(x['tool__code'], x['tool__code'])}" for x in week)
                         or "nothing"})
-    later = set(runs.exclude(status__in=[Run.Status.FAILED, Run.Status.CANCELLED])
-                .values_list("tool_id", "recording_id", "arena_id", "pk"))
-    problems = []
-    for r in runs.filter(status=Run.Status.FAILED).exclude(tool__code="ingest").order_by("-finished_at")[:50]:
-        if any(t == r.tool_id and rec == r.recording_id and ar == r.arena_id and pk > r.pk for t, rec, ar, pk in later):
-            continue                                           # already done again or queued again
+    problems = open_failures()[:50]
+    for r in problems:
         r.word, r.plain = RUN_WORDS.get(r.tool.code, str(r.tool)), S.plain_error(r.error)
-        problems.append(r)
     queue = (runs.filter(status=Run.Status.PENDING).values("tool__code", "recording__code")
              .annotate(n=Count("id"), since=Min("created_at")).order_by("since"))
     for q in queue:
@@ -412,16 +407,41 @@ def machines(request):
                                                  "n_pending": runs.filter(status=Run.Status.PENDING).count()})
 
 
+def open_failures() -> list:
+    """Failed runs (newest first) that were not done or queued again since."""
+    runs = Run.objects.select_related("tool", "recording", "arena")
+    later = set(runs.exclude(status__in=[Run.Status.FAILED, Run.Status.CANCELLED])
+                .values_list("tool_id", "recording_id", "arena_id", "pk"))
+    return [r for r in runs.filter(status=Run.Status.FAILED).exclude(tool__code="ingest").order_by("-finished_at")
+            if not any(t == r.tool_id and rec == r.recording_id and ar == r.arena_id and pk > r.pk
+                       for t, rec, ar, pk in later)]
+
+
+def requeue(run, user) -> None:
+    run.status, run.attempts, run.worker = Run.Status.PENDING, 0, ""
+    run.log = f"{run.log}\n--- retried by {user} at {timezone.now():%Y-%m-%d %H:%M} after: {run.error}".strip()
+    run.error = ""
+    run.save(update_fields=["status", "attempts", "worker", "log", "error"])
+
+
 @login_required
 @permission_required("core.change_run", raise_exception=True)
 @require_POST
 def run_retry(request, pk):
-    run = get_object_or_404(Run, pk=pk, status=Run.Status.FAILED)
-    run.status, run.attempts, run.worker = Run.Status.PENDING, 0, ""
-    run.log = f"{run.log}\n--- retried by {request.user} at {timezone.now():%Y-%m-%d %H:%M} after: {run.error}".strip()
-    run.error = ""
-    run.save(update_fields=["status", "attempts", "worker", "log", "error"])
+    requeue(get_object_or_404(Run, pk=pk, status=Run.Status.FAILED), request.user)
     messages.success(request, "It will be tried again by the next free machine.")
+    return redirect("web:machines")
+
+
+@login_required
+@permission_required("core.change_run", raise_exception=True)
+@require_POST
+def run_retry_all(request):
+    """After a cause that hit every job at once (e.g. a machine lost its connection to the NAS)."""
+    failed = open_failures()
+    for run in failed:
+        requeue(run, request.user)
+    messages.success(request, f"{len(failed)} job{'s' if len(failed) != 1 else ''} will be tried again.")
     return redirect("web:machines")
 
 
@@ -465,19 +485,23 @@ def settings_page(request):
     conditions = [{"c": c, "n": per_condition.get(c.pk, 0)}
                   for c in Condition.objects.select_related("genotype").order_by("code")]
     people = get_user_model().objects.filter(is_active=True).order_by("-is_superuser", "username")
-    sizes = dict(Asset.objects.values_list("type__code").annotate(s=Sum("size_bytes")))
+    sizes = dict(Asset.objects.filter(archived_at__isnull=True).values_list("type__code").annotate(s=Sum("size_bytes")))
+    archived = Asset.objects.filter(type__code="raw_video", archived_at__isnull=False).aggregate(
+        n=Count("id"), s=Sum("size_bytes"))
     try:
         disk = shutil.disk_usage(settings.VIDEOS_ROOT)
     except OSError:
         disk = None
     raw_b, crop_b = sizes.pop("raw_video", 0) or 0, sizes.pop("crop_video", 0) or 0
     other_b = sum(v or 0 for v in sizes.values())
-    storage = {"raw": raw_b, "crop": crop_b, "other": other_b, "disk": disk}
+    storage = {"raw": raw_b, "crop": crop_b, "other": other_b, "disk": disk,
+               "archived": archived["s"] or 0, "archived_n": archived["n"]}
     if disk:
         storage.update({f"{k}_pct": round(100 * v / disk.total, 1) for k, v in
                         (("raw", raw_b), ("crop", crop_b), ("other", other_b))})
-        per_rec = raw_b / max(1, Asset.objects.filter(type__code="raw_video").count())
-        storage["more"] = int(disk.free / per_rec) if raw_b else None
+        all_raw = Asset.objects.filter(type__code="raw_video").aggregate(n=Count("id"), s=Sum("size_bytes"))
+        per_rec = (all_raw["s"] or 0) / max(1, all_raw["n"])
+        storage["more"] = int(disk.free / per_rec) if per_rec else None
     return render(request, "web/settings.html", {"layouts": layouts, "cameras": cameras, "conditions": conditions,
                                                  "people": people, "storage": storage})
 
@@ -502,4 +526,7 @@ def recording_delete(request, code):
         messages.error(request, str(e))
         return redirect("web:recording", code=code)
     messages.success(request, f"{code} deleted: the video, {done['files']} files and {done['jobs']} jobs.")
+    if done.get("archived"):
+        messages.info(request, "The archived raw video was not touched; remove it by hand if wanted: "
+                               + ", ".join(done["archived"]))
     return redirect("web:recordings")

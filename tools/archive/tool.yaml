@@ -1,0 +1,11 @@
+code: archive
+version: 1.0.0
+description: >
+  Move a raw video off the NAS: copy it into the archive folder on the machine that holds the archive (infocov
+  /srv), check the copy against the sha256 recorded at ingest (while copying and again read back from disk).
+  The NAS removes its own copy only after it has checked this report. Planned once the arenas are cut out.
+inputs:
+  video: raw_video/1
+outputs: {}
+run: python archive.py --inputs {inputs} --params {params} --out {out} --dest <archive folder>
+requires: Python 3.10+, Linux for dropping the page cache before reading back (elsewhere the read-back may come from memory)

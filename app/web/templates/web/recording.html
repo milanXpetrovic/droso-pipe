@@ -110,7 +110,7 @@
     {% for r in history %}
       <tr><td class="mono">{{ r.created_at|date:"d.m. H:i" }}</td><td>{{ r.word }}</td><td>{{ r.worker|default:"—" }}</td><td>{{ r.get_status_display }}</td></tr>
     {% endfor %}
-    {% if raw %}<tr><td colspan="4" class="help">Raw video: <span class="mono">{{ raw.rel_path }}</span> · {{ raw.size_bytes|gb }}</td></tr>{% endif %}
+    {% if raw %}<tr><td colspan="4" class="help">Raw video: <span class="mono">{{ raw.rel_path }}</span> · {{ raw.size_bytes|gb }}{% if raw.archived_at %} · in the archive since {{ raw.archived_at|date:"j M Y" }} (<span class="mono">{{ raw.archived_on }}</span>){% endif %}</td></tr>{% endif %}
     </tbody>
   </table>
   </div>

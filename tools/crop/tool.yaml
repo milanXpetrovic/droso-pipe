@@ -1,5 +1,5 @@
 code: crop
-version: 1.1.0
+version: 1.1.1
 description: >
   Cut every valid arena out of the raw video (A01 top-left, row by row), within each arena's analysis
   window: the bright arena found around its layout grid cell on a background image, plus a margin on

@@ -134,6 +134,8 @@ def commit_run(run: Run) -> bool:
             })
             run.status, run.finished_at = Run.Status.DONE, timezone.now()
             run.save(update_fields=["status", "finished_at"])
+            if run.tool.code == "crop":
+                supersede_crops(run)
     except Exception as e:  # noqa: BLE001 - every failure is recorded on the run
         for p in placed:
             p.chmod(0o640)
@@ -148,9 +150,64 @@ def commit_run(run: Run) -> bool:
     return True
 
 
+def supersede_crops(run: Run) -> int:
+    """The recording was cropped again: its earlier crops and everything made from them (trajectories ...) become
+    stale, so they leave the review queue and are not tracked; nothing is deleted. Tracking still waiting for an
+    old crop, or failed on one, is cancelled."""
+    old = list(Asset.objects.filter(recording=run.recording, type__code="crop_video", status=Asset.Status.OK)
+               .exclude(produced_by=run).values_list("pk", flat=True))
+    if not old:
+        return 0
+    stale, frontier = set(old), set(old)
+    while frontier:                                     # follow the chain: crop -> trajectories -> ...
+        frontier = set(Asset.objects.filter(produced_by__inputs__in=frontier).exclude(pk__in=stale)
+                       .values_list("pk", flat=True))
+        stale |= frontier
+    Asset.objects.filter(pk__in=stale).update(status=Asset.Status.STALE)
+    Run.objects.filter(inputs__in=old, status__in=[Run.Status.PENDING, Run.Status.FAILED]).update(
+        status=Run.Status.CANCELLED)
+    return len(stale)
+
+
+def commit_archive(run: Run) -> bool:
+    """The machine copied the raw video into its archive and read the copy back: same sha256 and size as in the
+    database -> the asset is marked archived and the NAS copy removed. Anything else: the NAS copy stays."""
+    raw = run.inputs.get(type__code="raw_video")
+    out = next((o for o in run.result.get("outputs", []) if o.get("archived") == raw.rel_path), None)
+    if out is None:
+        run.fail("Commit failed: the machine did not report an archived copy. The raw video stays on the NAS.",
+                 log=run.log)
+        return False
+    if out.get("sha256") != raw.sha256 or out.get("size_bytes") != raw.size_bytes:
+        run.fail("Commit failed: the archived copy differs from the raw video (checksum or size). "
+                 "The raw video stays on the NAS.", log=run.log)
+        return False
+    with transaction.atomic():
+        raw.archived_at, raw.archived_on = timezone.now(), str(out.get("where") or run.worker)[:300]
+        raw.save(update_fields=["archived_at", "archived_on"])
+        run.status, run.finished_at = Run.Status.DONE, timezone.now()
+        run.save(update_fields=["status", "finished_at"])
+    shutil.rmtree(resolve(run.staging_rel), ignore_errors=True)
+    return True                                         # the keeper removes the NAS copy right after
+
+
+def remove_nas_copies() -> int:
+    """NAS copies of archived raw videos. Run every cycle, so a removal that failed once is tried again."""
+    n = 0
+    for rel in Asset.objects.filter(type__code="raw_video", archived_at__isnull=False).values_list("rel_path", flat=True):
+        path = resolve(rel)
+        if path.exists():
+            try:
+                path.unlink()
+                n += 1
+            except OSError:
+                pass                                    # tried again next cycle
+    return n
+
+
 def commit_pending() -> int:
     n = 0
     for run in Run.objects.filter(status=Run.Status.COMMITTING).select_related("tool", "recording"):
-        commit_run(run)
+        (commit_archive if run.tool.code == "archive" else commit_run)(run)
         n += 1
     return n

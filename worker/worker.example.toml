@@ -16,8 +16,16 @@ root = '\\lab-nas\videos'              # a server name different from the one Z:
 # mode = "rclone"
 # remote = "nas-worker:videos"
 # rclone = "/home/milky/bin/rclone"
+# archive = "/srv/milky/droso-archive"  # only on the machine holding the raw-video archive (infocov): it then
+#                                       # takes crop runs of archived raw videos and reads them from here
 
-[tools."crop@1.1.0"]
+# On infocov, to move raw videos off the NAS once their arenas are cut out (also add "archive@1.0.0" to this
+# worker's tools in Django admin; archiving starts then):
+# [tools."archive@1.0.0"]
+# command = ["/home/milky/droso-venv/bin/python", "/home/milky/droso-pipe/tools/archive/archive.py",
+#            "--dest", "/srv/milky/droso-archive"]
+
+[tools."crop@1.1.1"]
 command = ["python", 'C:\droso-pipe\tools\crop\crop.py']
 
 [tools."flytracker@1.0.0"]

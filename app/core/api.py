@@ -1,6 +1,8 @@
 """JSON API for workers. Every request carries  Authorization: Bearer <token>.
 
-  POST /api/runs/claim              {"tools": ["crop@1.1.0"]}      -> 200 run spec | 204 nothing to do
+  POST /api/runs/claim              {"tools": ["crop@1.1.1"], "archive": true}  -> 200 run spec | 204 nothing to do
+                                    ("archive": the machine holds the raw-video archive; only such a machine
+                                     gets runs whose raw video is no longer on the NAS)
   POST /api/runs/<id>/heartbeat                                       -> {"cancel": bool}
   POST /api/runs/<id>/complete      {"files": [...], "outputs": [...], "log": "..."}
   POST /api/runs/<id>/fail          {"error": "...", "log": "..."}
@@ -64,7 +66,9 @@ def claim(request, worker, body):
     with transaction.atomic():
         candidates = (Run.objects.select_for_update(skip_locked=True, of=("self",)).select_related("tool", "recording")
                       .filter(status=Run.Status.PENDING).order_by("created_at"))
-        run = next((r for r in candidates if str(r.tool) in offered), None)
+        has_archive = bool(body.get("archive"))
+        run = next((r for r in candidates if str(r.tool) in offered
+                    and (has_archive or not r.inputs.filter(archived_at__isnull=False).exists())), None)
         if run is None:
             return HttpResponse(status=204)
         run.params = resolve_params(run)
@@ -75,7 +79,8 @@ def claim(request, worker, body):
         "run": run.pk, "tool": run.tool.code, "version": run.tool.version, "params": run.params,
         "recording": run.recording.code if run.recording else None, "staging": run.staging_rel,
         "inputs": [{"id": a.pk, "type": str(a.type), "rel_path": a.rel_path, "sha256": a.sha256,
-                    "size_bytes": a.size_bytes, "meta": a.meta} for a in run.inputs.select_related("type")],
+                    "size_bytes": a.size_bytes, "meta": a.meta, "archived": a.archived_at is not None}
+                   for a in run.inputs.select_related("type")],
     })
 
 

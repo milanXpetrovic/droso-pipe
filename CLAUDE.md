@@ -24,8 +24,9 @@ Keep things simple; avoid overengineering.
   White arenas on black background.
 - Recordings 20–30 min (may grow to 60–120), ~30 GB raw each, 20+ videos per
   strain/treatment.
-- Cropping (crop@1.1.0): the layout grid says roughly where each arena is; the crop tool finds
-  the bright arena around its cell (threshold on a median background image) and cuts it with 5 %
+- Cropping (crop@1.1.1): the layout grid says roughly where each arena is; the crop tool finds
+  the bright arena around its cell (threshold on a median background image, thin bright lines such as
+  plate edges removed first; 1.1.0 then fell back to the whole cell) and cuts it with 5 %
   margin on every side, so arenas fill their crops. If none is found it cuts the whole grid cell,
   with a warning. Slight arena shift between videos is fine.
 - Metadata hierarchy: treatment/experiment → video → arena(s) → fly(ies).
@@ -61,7 +62,9 @@ Keep things simple; avoid overengineering.
 
 ## Data principles
 - Raw videos are never deleted or changed (read-only in raw/). Failed or bad tracking is
-  never a reason to drop a recording: better trackers will come.
+  never a reason to drop a recording: better trackers will come. Once cropped, a raw video moves
+  to the archive on infocov (/srv/milky/droso-archive, same path), checked against its sha256
+  before the NAS copy is removed (the NAS is small, ~400 GB).
 - Every derived file is an asset that knows the tool, version and run that made it;
   several results for the same arena (tools, versions) can coexist. Analyses use the
   chosen, accepted one.

@@ -33,8 +33,11 @@ def delete_recording(rec: Recording) -> dict:
         raise RemovalError("A tracker template was made from this recording; replace it first.")
 
     folders = {resolve(f"derived/{rec.code}")}
+    archived = []
     for a in assets.filter(type__code="raw_video"):
         folders.add(resolve(PurePosixPath(a.rel_path).parent))      # raw/YYYY/MM/<code>/
+        if a.archived_at:
+            archived.append(f"{a.archived_on}/{a.rel_path}")       # not reachable from here: the admin removes it
     runs = list(rec.runs.all())
     folders |= {resolve(r.staging_rel) for r in runs}
     previews = Path(settings.MEDIA_ROOT) / "previews"
@@ -67,4 +70,4 @@ def delete_recording(rec: Recording) -> dict:
         if folder.exists():
             shutil.rmtree(folder, ignore_errors=True)
             removed.append(str(folder))
-    return {**counts, "folders": sorted(removed)}
+    return {**counts, "folders": sorted(removed), "archived": archived}

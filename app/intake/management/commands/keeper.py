@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-from core.commit import commit_pending, requeue_stale
+from core.commit import commit_pending, remove_nas_copies, requeue_stale
 from core.rules import plan_runs
 from intake.ingest import ingest_pending, recover_interrupted
 
@@ -18,7 +18,7 @@ def migrations_pending() -> bool:
 
 def cycle() -> dict:
     return {"requeued": requeue_stale(), "ingested": ingest_pending(), "planned": plan_runs(),
-            "committed": commit_pending()}
+            "committed": commit_pending(), "archived raw removed from NAS": remove_nas_copies()}
 
 
 class Command(BaseCommand):

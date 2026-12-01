@@ -1,4 +1,4 @@
-"""crop@1.1.0 - cut each arena out of a raw video: the bright arena in its grid cell, plus a margin.
+"""crop@1.1.1 - cut each arena out of a raw video: the bright arena in its grid cell, plus a margin.
 
     python crop.py --inputs inputs.json --params params.json --out OUT_DIR
 
@@ -86,6 +86,24 @@ def bright_run(profile, seed_from: int, seed_to: int, max_gap: int):
     return ends[0], ends[1] + 1
 
 
+def remove_thin(mask, k: int):
+    """Opening with a k x k square: thin bright lines (plate edges, the bars between arenas) disappear, the arena
+    stays. Without it a line running the whole height of the cell outweighs the arena in the column profile."""
+    import numpy as np
+
+    def window_sums(m):                      # sum over every k x k window, by integral image
+        c = np.pad(m.astype(np.int32), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+        return c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
+
+    H, W = mask.shape
+    if H < k or W < k:
+        return mask
+    full = window_sums(mask) == k * k        # erosion: windows that are completely bright (top-left corners)
+    grown = np.zeros((H + k - 1, W + k - 1), dtype=bool)
+    grown[k - 1:H, k - 1:W] = full
+    return window_sums(grown) > 0            # dilation: every pixel covered by such a window
+
+
 def find_arena(bg, cell: tuple):
     """(x, y, w, h) of the bright arena around a grid cell of the background image, or None."""
     x, y, w, h = cell
@@ -95,7 +113,7 @@ def find_arena(bg, cell: tuple):
     cell_img = bg[y:y + h, x:x + w]
     if cell_img.max() - cell_img.min() < 20:
         return None                                              # no contrast: nothing to find
-    mask = bg > otsu(cell_img)
+    mask = remove_thin(bg > otsu(cell_img), max(3, min(w, h) // 40))
     gap = max(2, min(w, h) // 30)
     cols = bright_run(mask[y:y + h, ex0:ex1].sum(axis=0), x - ex0, x + w - ex0, gap)
     if cols is None:

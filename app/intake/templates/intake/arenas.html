@@ -6,7 +6,7 @@
 {% if raw %}
 <div class="card">
   <div class="grid">
-    <div><label>Raw video</label><span class="mono">{{ raw.rel_path }}</span></div>
+    <div><label>Raw video</label><span class="mono">{{ raw.rel_path }}</span>{% if raw.archived_at %} · in the archive ({{ raw.archived_on }}){% endif %}</div>
     <div><label>Frames</label>{{ raw.meta.n_frames }} ({{ raw.meta.measured_fps|floatformat:"3" }} fps measured)</div>
     <div><label>SHA-256</label><span class="mono">{{ raw.sha256|truncatechars:17 }}</span></div>
   </div>

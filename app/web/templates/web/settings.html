@@ -80,7 +80,8 @@
     </div>
     {% endif %}
     <dl class="kv">
-      <dt><span class="sw" style="background:var(--s-running)"></span>Raw videos</dt><dd>{{ storage.raw|gb }} · never deleted</dd>
+      <dt><span class="sw" style="background:var(--s-running)"></span>Raw videos</dt><dd>{{ storage.raw|gb }} · never deleted{% if storage.archived_n %}; moved to the archive once their arenas are cut out{% endif %}</dd>
+      {% if storage.archived_n %}<dt>In the archive (infocov)</dt><dd>{{ storage.archived|gb }} · {{ storage.archived_n }} raw video{{ storage.archived_n|pluralize }}, checked copies</dd>{% endif %}
       <dt><span class="sw" style="background:#8fb3e8"></span>Arena crops</dt><dd>{{ storage.crop|gb }} · can be removed and made again</dd>
       <dt><span class="sw" style="background:var(--s-done)"></span>Tracking results</dt><dd>{{ storage.other|gb }}</dd>
       {% if storage.disk %}<dt>Free</dt><dd>{{ storage.disk.free|gb }} of {{ storage.disk.total|gb }}{% if storage.more %} · room for about {{ storage.more }} more recordings{% endif %}</dd>{% endif %}

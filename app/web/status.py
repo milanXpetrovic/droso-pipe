@@ -21,7 +21,7 @@ STEP_NAMES = ["Upload", "Check", "Arenas", "Tracking", "Review"]
 ATTENTION, PROGRESS, REVIEW, FINISHED = "attention", "progress", "review", "done"
 GROUPS = [(ATTENTION, "Needs attention"), (PROGRESS, "In progress"), (REVIEW, "Ready for review"), (FINISHED, "Done")]
 STALLED_UPLOAD = dt.timedelta(minutes=10)
-NOT_TRACKERS = {"ingest", "crop", "upload"}
+NOT_TRACKERS = {"ingest", "crop", "upload", "archive"}
 DECISION_WORDS = {Review.Decision.ACCEPTED: "accepted", Review.Decision.TRACKING_BAD: "kept for a better tracker",
                   Review.Decision.UNUSABLE: "can't be used"}
 

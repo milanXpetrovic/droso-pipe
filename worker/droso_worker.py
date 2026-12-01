@@ -55,8 +55,25 @@ class Storage:
         self.root = Path(cfg["root"]) if self.mode == "path" else None
         self.remote = cfg.get("remote", "").rstrip("/")
         self.rclone = cfg.get("rclone", "rclone")
+        # Folder with raw videos moved off the NAS (same relative paths), on the machine that holds them.
+        self.archive = Path(cfg["archive"]) if cfg.get("archive") else None
 
-    def input_path(self, rel: str, scratch: Path) -> Path:
+    def problem(self) -> str:
+        """Why the store cannot be read right now, or "". After a restart Windows may not be logged in to the
+        share yet; every run would then fail at once, so the worker waits instead of taking work."""
+        if self.mode != "path":
+            return ""
+        try:
+            next(os.scandir(self.root), None)
+            return ""
+        except OSError as e:
+            return f"cannot open {self.root}: {e.strerror or e}"
+
+    def input_path(self, rel: str, scratch: Path, archived: bool = False) -> Path:
+        if archived:                                     # no longer on the NAS
+            if self.archive is None or not (self.archive / rel).is_file():
+                raise RuntimeError(f"{rel} is in the archive, which this machine does not have")
+            return self.archive / rel
         if self.mode == "path":
             return self.root / rel                       # read directly from the share
         local = scratch / Path(rel).name
@@ -161,7 +178,8 @@ def execute(cfg: dict, api: Api, storage: Storage, spec: dict) -> None:
     beat.start()
     output_lines: list[str] = []
     try:
-        inputs = [{**i, "path": str(storage.input_path(i["rel_path"], work / "in"))} for i in spec["inputs"]]
+        inputs = [{**i, "path": str(storage.input_path(i["rel_path"], work / "in", i.get("archived", False)))}
+                  for i in spec["inputs"]]
         (work / "inputs.json").write_text(json.dumps(inputs, indent=2))
         (work / "params.json").write_text(json.dumps(spec["params"], indent=2))
         cmd = [*cfg["tools"][tool_key]["command"],
@@ -201,6 +219,8 @@ def execute(cfg: dict, api: Api, storage: Storage, spec: dict) -> None:
 
 def work_once(cfg: dict, api: Api, storage: Storage) -> bool:
     ok, why = may_work(cfg)
+    if ok and (why := storage.problem()):
+        ok = False
     if not ok:
         log(f"waiting: {why}")
         try:
@@ -208,7 +228,7 @@ def work_once(cfg: dict, api: Api, storage: Storage) -> bool:
         except (urllib.error.URLError, OSError):
             pass                                         # an older server, or not reachable: not important
         return False
-    spec = api.post("runs/claim", {"tools": list(cfg["tools"])})
+    spec = api.post("runs/claim", {"tools": list(cfg["tools"]), "archive": storage.archive is not None})
     if not spec:
         return False
     execute(cfg, api, storage, spec)
