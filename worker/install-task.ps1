@@ -15,8 +15,10 @@ New-Item -ItemType Directory -Force C:\w | Out-Null
 $null = (Get-Command python).Source          # fails here, not later in the hidden window, if python is missing
 
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\run-worker.ps1`""
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arg -WorkingDirectory $PSScriptRoot
+# Through "conhost --headless": no window at all. Started directly, Windows 11 opens powershell in Windows Terminal,
+# which ignores -WindowStyle Hidden; closing that window stopped the worker in the middle of a tracking.
+$arg = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\run-worker.ps1`""
+$action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument $arg -WorkingDirectory $PSScriptRoot
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
